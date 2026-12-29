@@ -106,3 +106,16 @@ The app will automatically use the Vercel proxy when `VERCEL_API_URL` is configu
 **Local development?**
 - Add `VERCEL_API_URL` to your `config.local.js`
 - Or leave it empty to use the local AI fallback
+
+## Appointment Cron Jobs on Hobby
+
+The appointment automation checks and reminders run once daily at 08:00 UTC on the Hobby plan. Vercel Cron sends the `CRON_SECRET` environment variable as a Bearer token; the API routes reject requests without it.
+
+In the Vercel project's **Settings → Environment Variables**, set:
+
+- `CRON_SECRET` to a long, random secret
+- `SUPABASE_URL`
+- `SUPABASE_SERVICE_ROLE_KEY`
+- `PAYSTACK_SECRET_KEY` for automated refunds
+
+Redeploy after setting these variables. The confirmation timeout and no-show checks will run daily rather than hourly.

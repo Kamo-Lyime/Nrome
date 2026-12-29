@@ -12,16 +12,21 @@ import { createClient } from '@supabase/supabase-js';
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY || 'sk_test_ce04e3466d797c150e1b7c81ce8d3a5c51bbc098';
+const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY;
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
 /**
  * CRON JOB 1: Check for unconfirmed appointments and auto-refund
- * Run every hour
+ * Run daily at 8 AM UTC
  * Route: /api/cron/check-confirmations
  */
 export async function checkUnconfirmedAppointments(req, res) {
+    if (!PAYSTACK_SECRET_KEY) {
+        console.error('PAYSTACK_SECRET_KEY environment variable is not configured');
+        return res.status(500).json({ error: 'Refund processing is not configured' });
+    }
+
     console.log('🔄 Starting unconfirmed appointments check...');
 
     try {
@@ -143,7 +148,7 @@ export async function checkUnconfirmedAppointments(req, res) {
 
 /**
  * CRON JOB 2: Check for no-shows
- * Run every hour
+ * Run daily at 8 AM UTC
  * Route: /api/cron/check-no-shows
  */
 export async function checkNoShows(req, res) {
@@ -381,8 +386,6 @@ async function initiatePaystackRefund(transactionReference, amount, reason) {
 /**
  * Export all cron functions
  */
-export default {
-    checkUnconfirmedAppointments,
-    checkNoShows,
-    sendAppointmentReminders
-};
+export default function handler(req, res) {
+    return res.status(404).json({ error: 'Not found' });
+}
