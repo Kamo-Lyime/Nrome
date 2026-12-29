@@ -21,6 +21,9 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Prompt is required' });
     }
 
+    const requestedMaxTokens = Number.isInteger(max_tokens) ? max_tokens : 512;
+    const maxCompletionTokens = Math.min(Math.max(requestedMaxTokens, 256), 512);
+
     // Use Groq API (free, fast, great models)
     const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -40,7 +43,8 @@ export default async function handler(req, res) {
             content: prompt
           }
         ],
-        max_tokens: max_tokens,
+        max_completion_tokens: maxCompletionTokens,
+        reasoning_format: 'hidden',
         temperature: 0.7
       }),
     });
@@ -55,9 +59,14 @@ export default async function handler(req, res) {
       });
     }
     
-    // Return in format compatible with our frontend
+    const generatedText = data.choices?.[0]?.message?.content?.trim();
+    if (!generatedText) {
+      console.error('Groq returned an empty completion');
+      return res.status(502).json({ error: 'Groq returned an empty response' });
+    }
+
     return res.status(200).json([{
-      generated_text: data.choices[0].message.content
+      generated_text: generatedText
     }]);
   } catch (error) {
     console.error('Groq API Error:', error);
