@@ -204,12 +204,10 @@ async function loadAppointments(userId, limit = null) {
         const curr = item.currency || 'ZAR';
         const platformAmount = Math.round(fee * 0.05); // 5% platform fee
         const practitionerAmount = Math.round(fee * 0.95); // 95% to practitioner
-        const medicalAidFee = 10; // R10 fee for medical aid
-        
         // Payment info display
         const paymentInfo = isMedicalAid
             ? `<div class="alert alert-success border-0 mt-2 mb-0 py-1 px-2 small">
-                 <strong>🏥 MEDICAL AID:</strong> Patient pays R0 | ${userRole === 'practitioner' ? 'You pay R' + medicalAidFee + ' to accept | Bill medical aid directly' : 'Practitioner bills medical aid'}
+                 <strong>🏥 MEDICAL AID:</strong> No patient payment | ${userRole === 'practitioner' ? 'Bill medical aid directly' : 'Practitioner bills medical aid'}
                </div>`
             : `<div class="alert alert-primary border-0 mt-2 mb-0 py-1 px-2 small">
                  <strong>💳 STANDARD:</strong> ${userRole === 'practitioner' ? 'Patient paid ' + (item.total_amount || fee) + ' ' + curr + ' | You receive ' + practitionerAmount + ' ' + curr + ' (95%)' : 'You paid ' + (item.total_amount || fee) + ' ' + curr}
@@ -217,7 +215,7 @@ async function loadAppointments(userId, limit = null) {
         
         const actionButtons = userRole === 'practitioner'
             ? (item.status === 'pending' || item.status === 'PENDING_PRACTITIONER_ACCEPTANCE' || item.status === 'PENDING_CONFIRMATION'
-                ? `<button class="btn btn-sm btn-success mt-2 me-1" onclick="updateAppointmentStatus('${item.id}', 'confirmed', ${isMedicalAid})">✓ Confirm${isMedicalAid ? ' (Pay R' + medicalAidFee + ')' : ''}</button>
+                ? `<button class="btn btn-sm btn-success mt-2 me-1" onclick="updateAppointmentStatus('${item.id}', 'confirmed', ${isMedicalAid})">✓ Confirm</button>
                    <button class="btn btn-sm btn-danger mt-2" onclick="updateAppointmentStatus('${item.id}', 'cancelled', ${isMedicalAid})">✗ Reject</button>`
                 : `<button class="btn btn-sm btn-warning mt-2 me-1" onclick="updateAppointmentStatus('${item.id}', 'rescheduled', ${isMedicalAid})">↻ Reschedule</button>
                    <button class="btn btn-sm btn-danger mt-2" onclick="updateAppointmentStatus('${item.id}', 'cancelled', ${isMedicalAid})">✗ Cancel</button>`)
@@ -313,18 +311,13 @@ async function updateAppointmentStatus(appointmentId, newStatus, isMedicalAid = 
         let confirmMsg = 'Confirm this appointment?';
         
         if (isMedicalAid) {
-            confirmMsg = `Accept this medical aid booking?\n\n⚠️ You will be charged R10 acceptance fee.\n\nYou will need to bill the patient's medical aid separately.`;
+            confirmMsg = `Accept this medical aid booking?\n\nNo patient payment is required. You will need to bill the patient's medical aid separately.`;
         } else {
             confirmMsg = `Accept this booking?\n\nThe patient has already paid. You will receive 95% of the consultation fee.`;
         }
         
         if (!confirm(confirmMsg)) {
             return;
-        }
-        
-        if (isMedicalAid) {
-            // TODO: Integrate Paystack to charge practitioner R10
-            alert('⚠️ Medical aid fee payment (R10) integration coming soon.\n\nFor now, booking is accepted without payment.');
         }
         
         updateData.confirmed_at = new Date().toISOString();

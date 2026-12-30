@@ -5,7 +5,6 @@
 class NewPricingSystem {
     constructor() {
         this.PLATFORM_FEE_PERCENTAGE = 0.05; // 5% platform fee
-        this.MEDICAL_AID_FEE = 1000; // R10 in cents
         this.VERIFICATION_BADGE_COST = 14900; // R149 in cents
     }
 
@@ -13,25 +12,26 @@ class NewPricingSystem {
     calculatePaymentBreakdown(consultationFee, isMedicalAid = false, currency = 'ZAR') {
         const consultationFeeInCents = Math.round(consultationFee * 100);
         
-        // Platform fee: 5% of consultation
-        const platformFeeInCents = Math.round(consultationFeeInCents * this.PLATFORM_FEE_PERCENTAGE);
-        
-        // Medical aid fee: R10 if applicable
-        const medicalAidFeeInCents = isMedicalAid ? this.MEDICAL_AID_FEE : 0;
+        // Medical aid bookings are billed separately by the practitioner.
+        const platformFeeInCents = isMedicalAid
+            ? 0
+            : Math.round(consultationFeeInCents * this.PLATFORM_FEE_PERCENTAGE);
         
         // Paystack processing fee (calculated on total)
-        const paystackFeeInCents = this.calculatePaystackFee(consultationFeeInCents + platformFeeInCents, currency);
+        const paystackFeeInCents = isMedicalAid
+            ? 0
+            : this.calculatePaystackFee(consultationFeeInCents + platformFeeInCents, currency);
         
         // Total amount patient pays
-        const totalInCents = consultationFeeInCents + platformFeeInCents + paystackFeeInCents;
+        const totalInCents = isMedicalAid
+            ? 0
+            : consultationFeeInCents + platformFeeInCents + paystackFeeInCents;
         
-        // Practitioner receives: consultation fee - medical aid fee (if applicable)
-        const practitionerReceivesInCents = consultationFeeInCents - medicalAidFeeInCents;
+        const practitionerReceivesInCents = consultationFeeInCents;
         
         return {
             consultationFee: consultationFeeInCents / 100,
             platformFee: platformFeeInCents / 100,
-            medicalAidFee: medicalAidFeeInCents / 100,
             paystackFee: paystackFeeInCents / 100,
             total: totalInCents / 100,
             practitionerReceives: practitionerReceivesInCents / 100,
@@ -39,7 +39,6 @@ class NewPricingSystem {
             breakdown: {
                 consultationFeeCents: consultationFeeInCents,
                 platformFeeCents: platformFeeInCents,
-                medicalAidFeeCents: medicalAidFeeInCents,
                 paystackFeeCents: paystackFeeInCents,
                 totalCents: totalInCents,
                 practitionerReceivesCents: practitionerReceivesInCents
@@ -89,7 +88,7 @@ class NewPricingSystem {
 ━━━━━━━━━━━━━━━━━━━━━━━━━
 Consultation Fee: ${this.formatCurrency(breakdown.consultationFee, breakdown.currency)}
 Platform Fee (5%): ${this.formatCurrency(breakdown.platformFee, breakdown.currency)}
-${breakdown.medicalAidFee > 0 ? `Medical Aid Fee: ${this.formatCurrency(breakdown.medicalAidFee, breakdown.currency)}\n` : ''}Processing Fee: ${this.formatCurrency(breakdown.paystackFee, breakdown.currency)}
+Processing Fee: ${this.formatCurrency(breakdown.paystackFee, breakdown.currency)}
 ━━━━━━━━━━━━━━━━━━━━━━━━━
 TOTAL TO PAY: ${this.formatCurrency(breakdown.total, breakdown.currency)}
 
@@ -102,22 +101,19 @@ Practitioner receives: ${this.formatCurrency(breakdown.practitionerReceives, bre
         try {
             const { data: practitioner, error } = await supabaseClient
                 .from('practitioners')
-                .select('medical_aid_fee_balance, can_accept_bookings, verification_status')
+                .select('verification_status')
                 .eq('id', practitionerId)
                 .single();
             
             if (error) throw error;
             
             return {
-                canAccept: practitioner.can_accept_bookings && 
-                          practitioner.medical_aid_fee_balance === 0 &&
-                          practitioner.verification_status === 'verified',
-                balance: practitioner.medical_aid_fee_balance || 0,
+                canAccept: practitioner.verification_status === 'verified',
                 reason: this.getBlockingReason(practitioner)
             };
         } catch (error) {
             console.error('Error checking practitioner status:', error);
-            return { canAccept: false, balance: 0, reason: 'Unable to verify practitioner status' };
+            return { canAccept: false, reason: 'Unable to verify practitioner status' };
         }
     }
 
@@ -125,106 +121,7 @@ Practitioner receives: ${this.formatCurrency(breakdown.practitionerReceives, bre
         if (practitioner.verification_status !== 'verified') {
             return 'Practitioner not verified';
         }
-        if (practitioner.medical_aid_fee_balance > 0) {
-            return `Outstanding medical aid fees: R${(practitioner.medical_aid_fee_balance / 100).toFixed(2)}`;
-        }
-        if (!practitioner.can_accept_bookings) {
-            return 'Practitioner temporarily unavailable';
-        }
         return null;
-    }
-
-    // Add medical aid fee when practitioner accepts medical aid booking
-    async addMedicalAidFee(practitionerId, appointmentId = null) {
-        try {
-            const { data, error } = await supabaseClient
-                .rpc('add_medical_aid_fee', {
-                    practitioner_uuid: practitionerId
-                });
-            
-            if (error) throw error;
-            
-            console.log('✅ Medical aid fee added (R10). Practitioner must clear balance to accept new bookings.');
-            return data;
-        } catch (error) {
-            console.error('Error adding medical aid fee:', error);
-            throw error;
-        }
-    }
-
-    // Pay medical aid fee balance
-    async payMedicalAidFees(practitionerId, patientEmail, patientName) {
-        try {
-            // Get current balance
-            const { data: practitioner, error: fetchError } = await supabaseClient
-                .from('practitioners')
-                .select('medical_aid_fee_balance, full_name')
-                .eq('id', practitionerId)
-                .single();
-            
-            if (fetchError) throw fetchError;
-            
-            const balanceInCents = practitioner.medical_aid_fee_balance || 0;
-            
-            if (balanceInCents === 0) {
-                alert('✅ No outstanding medical aid fees.');
-                return;
-            }
-            
-            // Initiate Paystack payment for balance
-            const paymentReference = `MEDFEE_${practitionerId}_${Date.now()}`;
-            
-            const paystackHandler = new PaystackIntegration();
-            paystackHandler.initiatePayment(
-                {
-                    amount: balanceInCents,
-                    email: patientEmail,
-                    reference: paymentReference,
-                    metadata: {
-                        type: 'medical_aid_fee',
-                        practitioner_id: practitionerId,
-                        practitioner_name: practitioner.full_name
-                    }
-                },
-                async (response) => {
-                    console.log('✅ Medical aid fee payment successful:', response);
-                    
-                    // Clear fees in database
-                    await this.clearMedicalAidFees(practitionerId, response.reference);
-                    
-                    alert(`✅ Medical aid fees paid successfully!\n\nAmount: R${(balanceInCents / 100).toFixed(2)}\nYou can now accept new bookings.`);
-                    
-                    // Reload page to update status
-                    window.location.reload();
-                },
-                (error) => {
-                    console.error('❌ Payment failed:', error);
-                    alert('Payment failed. Please try again.');
-                }
-            );
-        } catch (error) {
-            console.error('Error processing medical aid fee payment:', error);
-            alert('Error: ' + error.message);
-        }
-    }
-
-    // Clear medical aid fee balance after payment
-    async clearMedicalAidFees(practitionerId, paymentReference) {
-        try {
-            const { data, error } = await supabaseClient
-                .rpc('clear_medical_aid_fees', {
-                    practitioner_uuid: practitionerId,
-                    payment_ref: paymentReference
-                });
-            
-            if (error) throw error;
-            
-            console.log('✅ Medical aid fees cleared successfully');
-            return data;
-        } catch (error) {
-            console.error('Error clearing medical aid fees:', error);
-            throw error;
-        }
     }
 
     // Purchase verification badge (R149 once-off)

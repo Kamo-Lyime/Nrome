@@ -1031,7 +1031,7 @@
                             practitioner.specialty || practitioner.qualifications || 'General Practice',
                             practitioner.registration_number || practitioner.license_number,
                             practitioner.experience_years,
-                            practitioner.service_description || practitioner.practice_name || null,
+                            practitioner.service_description || null,
                             practitioner.consultation_fee,
                             practitioner.currency || 'ZAR',
                             practitioner.serving_locations,
@@ -1039,7 +1039,10 @@
                             null,
                             null,
                             practitioner.id,
-                            practitioner.medical_scheme_billing_supported || false
+                            practitioner.medical_scheme_billing_supported || false,
+                            practitioner.address,
+                            practitioner.practice_number,
+                            practitioner.practice_name
                         );
                     });
                     console.log('✅ Practitioners loaded and displayed successfully. Displayed:', displayedIds.size);
@@ -1832,7 +1835,7 @@
             setTimeout(() => alertDiv.remove(), 5000);
         }
         
-        function createServiceListing(imageUrl, practitionerName, profession, qualifications, licenseNumber, experience, serviceDescription, servicePrice, currency, servingLocations, availability, phoneNumber, emailAddress, practitionerId, acceptsMedicalAid) {
+        function createServiceListing(imageUrl, practitionerName, profession, qualifications, licenseNumber, experience, serviceDescription, servicePrice, currency, servingLocations, availability, phoneNumber, emailAddress, practitionerId, acceptsMedicalAid, practiceAddress, practiceNumber, practiceName) {
             // Debug logging for template literal issues
             if (!imageUrl || imageUrl.includes('${')) {
                 console.warn('Image URL contains template literal, fixing:', imageUrl);
@@ -1847,6 +1850,22 @@
             var newService = document.createElement('div');
             newService.className = 'card mt-3 practitioner-profile-card';
             newService.setAttribute('data-practitioner-id', serviceId);
+            newService.dataset.profileImageUrl = imageUrl;
+            newService.dataset.practitionerName = practitionerName || '';
+            newService.dataset.profession = profession || '';
+            newService.dataset.specialty = qualifications || '';
+            newService.dataset.registrationNumber = licenseNumber || '';
+            newService.dataset.experienceYears = experience || '';
+            newService.dataset.practiceNumber = practiceNumber || '';
+            newService.dataset.practiceName = practiceName || '';
+            newService.dataset.serviceDescription = serviceDescription || '';
+            newService.dataset.consultationFee = servicePrice ? `${currency || ''} ${servicePrice}`.trim() : '';
+            newService.dataset.availability = availability || '';
+            newService.dataset.servingLocations = servingLocations || '';
+            newService.dataset.practiceAddress = practiceAddress || '';
+            newService.dataset.acceptsMedicalAid = acceptsMedicalAid === true || acceptsMedicalAid === 'true'
+                ? 'true'
+                : 'false';
             
             // Build medical aid badge HTML
             const medicalAidBadge = acceptsMedicalAid === true || acceptsMedicalAid === 'true' 
@@ -1873,6 +1892,7 @@
                             ${qualifications && qualifications !== 'null' ? `<p class="mb-2"><strong>Specialty:</strong> ${qualifications}</p>` : ''}
                             ${licenseNumber ? `<p class="mb-2"><strong>License Number:</strong> ${licenseNumber}</p>` : ''}
                             ${experience ? `<p class="mb-2"><strong>Experience:</strong> ${experience} years</p>` : ''}
+                            ${practiceName && practiceName !== 'null' ? `<p class="mb-2"><strong>Practice Name:</strong> ${practiceName}</p>` : ''}
                             ${medicalAidBadge}
                             ${serviceDescription && serviceDescription !== 'null' ? `<p class="card-text">${serviceDescription}</p>` : ''}
                             <div class="row">
@@ -1924,9 +1944,192 @@
         let practitionersData = [];
         let selectedTimeSlot = null;
 
+        const PATIENT_ADDRESS_FIELDS = [
+            { id: 'patientStreetAddress', key: 'street_address', label: 'street number and street name' },
+            { id: 'patientTown', key: 'town', label: 'town' },
+            { id: 'patientCity', key: 'city', label: 'city' },
+            { id: 'patientProvince', key: 'province', label: 'province' },
+            { id: 'patientCountry', key: 'country', label: 'country' },
+            { id: 'patientPostalCode', key: 'postal_code', label: 'ZIP/postal code' }
+        ];
+
+        const PATIENT_CONTACT_FIELDS = [
+            { id: 'patientName', key: 'full_name' },
+            { id: 'patientPhone', key: 'phone' },
+            { id: 'patientEmail', key: 'email' }
+        ];
+        let patientDetailsSaveTimer = null;
+        let patientDetailsSaveQueue = Promise.resolve();
+
+        function getPatientBookingAddress() {
+            return Object.fromEntries(PATIENT_ADDRESS_FIELDS.map(field => [
+                field.key,
+                document.getElementById(field.id).value.trim()
+            ]));
+        }
+
+        function getPatientBookingContact() {
+            return Object.fromEntries(PATIENT_CONTACT_FIELDS.map(field => [
+                field.key,
+                document.getElementById(field.id).value.trim()
+            ]));
+        }
+
+        function setPatientBookingDetailsStatus(message, statusClass = 'text-muted') {
+            const status = document.getElementById('patientAddressSaveStatus');
+            if (!status) return;
+            status.textContent = message;
+            status.className = `small mt-2 ${statusClass}`;
+        }
+
+        function queuePatientBookingDetailsSave() {
+            const address = getPatientBookingAddress();
+            const contact = getPatientBookingContact();
+            if (![...Object.values(address), ...Object.values(contact)].some(value => value)) {
+                return Promise.resolve(false);
+            }
+
+            const save = () => savePatientBookingDetailsForFuture(address, contact);
+            const pendingSave = patientDetailsSaveQueue.then(save, save).then(() => true);
+            patientDetailsSaveQueue = pendingSave.catch(() => {});
+            return pendingSave;
+        }
+
+        function schedulePatientBookingDetailsSave() {
+            clearTimeout(patientDetailsSaveTimer);
+            patientDetailsSaveTimer = setTimeout(async () => {
+                try {
+                    const saved = await queuePatientBookingDetailsSave();
+                    if (saved) {
+                        setPatientBookingDetailsStatus('Contact details and location saved for future autofill.', 'text-success');
+                    }
+                } catch (error) {
+                    console.error('Could not automatically save patient booking details:', error);
+                    setPatientBookingDetailsStatus('Details could not be saved automatically. You can still continue your booking.', 'text-warning');
+                }
+            }, 800);
+        }
+
+        function bindPatientBookingDetailsAutoSave() {
+            [...PATIENT_ADDRESS_FIELDS, ...PATIENT_CONTACT_FIELDS].forEach(field => {
+                const input = document.getElementById(field.id);
+                if (!input || input.dataset.bookingDetailsAutosaveBound) return;
+
+                input.dataset.bookingDetailsAutosaveBound = 'true';
+                input.addEventListener('change', schedulePatientBookingDetailsSave);
+            });
+        }
+
+        async function loadSavedPatientBookingDetails() {
+            if (!supabaseClient) return;
+
+            try {
+                const { data: { user }, error } = await supabaseClient.auth.getUser();
+                if (error) throw error;
+                if (!user) return;
+
+                currentUserId = user.id;
+                let loadedAddress = false;
+                let loadedContact = false;
+                const userMetadata = user.user_metadata || {};
+                const savedContactValue = userMetadata.appointment_contact;
+                const savedContact = savedContactValue && typeof savedContactValue === 'object' && !Array.isArray(savedContactValue)
+                    ? savedContactValue
+                    : {};
+                const savedAddress = user.user_metadata?.appointment_address;
+
+                PATIENT_ADDRESS_FIELDS.forEach(field => {
+                    const input = document.getElementById(field.id);
+                    if (input && !input.value.trim() && typeof savedAddress?.[field.key] === 'string') {
+                        input.value = savedAddress[field.key];
+                        loadedAddress = true;
+                    }
+                });
+
+                const savedName = savedContact.full_name || userMetadata.full_name || userMetadata.name ||
+                    [userMetadata.first_name || userMetadata.given_name, userMetadata.last_name || userMetadata.family_name]
+                        .filter(Boolean)
+                        .join(' ');
+                const savedValues = {
+                    full_name: savedName,
+                    phone: savedContact.phone || user.phone || userMetadata.phone || userMetadata.phone_number,
+                    email: savedContact.email || user.email || userMetadata.email
+                };
+                PATIENT_CONTACT_FIELDS.forEach(field => {
+                    const input = document.getElementById(field.id);
+                    const value = savedValues[field.key];
+                    if (input && !input.value.trim() && typeof value === 'string' && value.trim()) {
+                        input.value = value;
+                        loadedContact = true;
+                    }
+                });
+
+                if (loadedAddress && loadedContact) {
+                    setPatientBookingDetailsStatus('Saved contact details and location loaded from your account.', 'text-success');
+                } else if (loadedAddress) {
+                    setPatientBookingDetailsStatus('Saved location loaded from your account.', 'text-success');
+                } else if (loadedContact) {
+                    setPatientBookingDetailsStatus('Saved contact details loaded from your account.', 'text-success');
+                }
+            } catch (error) {
+                console.error('Could not load saved patient booking details:', error);
+                setPatientBookingDetailsStatus('Saved booking details could not be loaded. You can enter them manually.', 'text-warning');
+            }
+        }
+
+        async function savePatientBookingDetailsForFuture(address, contact) {
+            if (!supabaseClient) {
+                throw new Error('Supabase is unavailable');
+            }
+
+            const { data: { user }, error: userError } = await supabaseClient.auth.getUser();
+            if (userError) throw userError;
+            if (!user) throw new Error('You must be signed in to save your location');
+
+            const previousContactValue = user.user_metadata?.appointment_contact;
+            const previousContact = previousContactValue &&
+                typeof previousContactValue === 'object' &&
+                !Array.isArray(previousContactValue)
+                ? previousContactValue
+                : {};
+            const previousAddressValue = user.user_metadata?.appointment_address;
+            const previousAddress = previousAddressValue &&
+                typeof previousAddressValue === 'object' &&
+                !Array.isArray(previousAddressValue)
+                ? previousAddressValue
+                : {};
+            const updatedAddress = { ...previousAddress };
+            PATIENT_ADDRESS_FIELDS.forEach(field => {
+                if (address[field.key]) updatedAddress[field.key] = address[field.key];
+            });
+            const { data, error } = await supabaseClient.auth.updateUser({
+                data: {
+                    ...(user.user_metadata || {}),
+                    appointment_address: updatedAddress,
+                    appointment_contact: {
+                        ...previousContact,
+                        ...(contact.full_name ? { full_name: contact.full_name } : {}),
+                        ...(contact.phone ? { phone: contact.phone } : {}),
+                        ...(contact.email ? { email: contact.email } : {})
+                    }
+                }
+            });
+            if (error) throw error;
+            if (data.user) currentUserId = data.user.id;
+        }
+
         function openAppointmentBooking() {
             console.log('Opening Appointment Booking...');
             try {
+                const practitionerSelect = document.getElementById('selectedPractitioner');
+                if (practitionerSelect) practitionerSelect.value = '';
+                const practitionerInfo = document.getElementById('practitionerInfo');
+                if (practitionerInfo) practitionerInfo.style.display = 'none';
+                const suggestions = document.getElementById('aiSchedulingSuggestions');
+                if (suggestions) {
+                    suggestions.innerHTML = '<em class="text-muted">Fill in patient information to get AI scheduling suggestions...</em>';
+                }
+
                 const modalElement = document.getElementById('appointmentModal');
                 const modal = new bootstrap.Modal(modalElement, {
                     backdrop: 'static',
@@ -1945,6 +2148,8 @@
                 setTimeout(() => {
                     loadPractitionersDropdown();
                     setMinDate();
+                    bindPatientBookingDetailsAutoSave();
+                    loadSavedPatientBookingDetails();
                 }, 100);
             } catch (error) {
                 console.error('Error opening appointment modal:', error);
@@ -2007,9 +2212,10 @@
                     dropdown.innerHTML += `<option value="${practitionerId}">${name} - ${profession}</option>`;
                 }
             });
+            updatePractitionerInfo(true);
         }
 
-        function updatePractitionerInfo() {
+        function updatePractitionerInfo(skipAIRefresh = false) {
             const dropdown = document.getElementById('selectedPractitioner');
             const selectedPractitionerId = dropdown.value;
             const infoDiv = document.getElementById('practitionerInfo');
@@ -2017,6 +2223,10 @@
             
             if (selectedPractitionerId === '') {
                 infoDiv.style.display = 'none';
+                const suggestions = document.getElementById('aiSchedulingSuggestions');
+                if (suggestions) {
+                    suggestions.innerHTML = '<em class="text-muted">Fill in patient information to get AI scheduling suggestions...</em>';
+                }
                 if (feeInfoDiv) {
                     feeInfoDiv.innerHTML = `💳 Secure payment via Paystack<br>✅ 95% to practitioner, 5% platform fee`;
                 }
@@ -2070,18 +2280,35 @@
                 // Patient pays: Consultation + Processing only (platform fee is deducted from practitioner's share)
                 const totalAmountToPay = consultationFee + paystackFee;
                 
-                infoDiv.innerHTML = `
-                    <div class="d-flex align-items-center">
-                        <div class="me-3">
-                            <img src="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iODAiIGhlaWdodD0iODAiIHZpZXdCb3g9IjAgMCA4MCA4MCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPHJlY3Qgd2lkdGg9IjgwIiBoZWlnaHQ9IjgwIiBmaWxsPSIjZjBmMGYwIi8+Cjx0ZXh0IHg9IjQwIiB5PSI0NSIgdGV4dC1hbmNob3I9Im1pZGRsZSIgZmlsbD0iIzk5OSIgZm9udC1mYW1pbHk9IkFyaWFsIiBmb250LXNpemU9IjEwIj5QaG90bzwvdGV4dD4KPC9zdmc+Cg==" class="rounded-circle" width="80" height="80">
-                        </div>
-                        <div>
-                            <h6 class="mb-1">${name}</h6>
-                            <p class="mb-1 text-muted">${profession}</p>
-                            <small class="text-success">✅ Available for appointments</small>
-                        </div>
-                    </div>
-                `;
+                const profilePicture = selectedCard.querySelector('.profile-picture');
+                const practitionerImage = document.createElement('img');
+                practitionerImage.src = profilePicture?.src || selectedCard.dataset.profileImageUrl;
+                practitionerImage.alt = `${name} profile picture`;
+                practitionerImage.className = 'rounded-circle me-3';
+                practitionerImage.width = 80;
+                practitionerImage.height = 80;
+                practitionerImage.style.objectFit = 'cover';
+
+                const practitionerDetails = document.createElement('div');
+                const nameButton = document.createElement('button');
+                nameButton.type = 'button';
+                nameButton.className = 'btn btn-link p-0 text-start fw-semibold';
+                nameButton.textContent = name;
+                nameButton.setAttribute('aria-label', `View ${name}'s full practitioner profile`);
+                nameButton.addEventListener('click', () => showPractitionerDetails(selectedPractitionerId));
+
+                const professionText = document.createElement('p');
+                professionText.className = 'mb-1 text-muted';
+                professionText.textContent = profession;
+                const availabilityText = document.createElement('small');
+                availabilityText.className = 'text-success';
+                availabilityText.textContent = '✅ Available for appointments';
+                practitionerDetails.append(nameButton, professionText, availabilityText);
+
+                const practitionerSummary = document.createElement('div');
+                practitionerSummary.className = 'd-flex align-items-center';
+                practitionerSummary.append(practitionerImage, practitionerDetails);
+                infoDiv.replaceChildren(practitionerSummary);
                 infoDiv.style.display = 'block';
                 
                 // Update payment fee info (show standard consultation by default)
@@ -2100,8 +2327,100 @@
                 // Re-apply medical aid settings if checkbox is checked
                 updatePaymentInfo();
                 
-                // Trigger AI suggestions
-                getAIRecommendations();
+                if (!skipAIRefresh) {
+                    getAIRecommendations();
+                }
+            }
+        }
+
+        function showPractitionerDetails(practitionerId) {
+            const practitionerCard = Array.from(document.querySelectorAll('.practitioner-profile-card'))
+                .find(card => card.getAttribute('data-practitioner-id') === practitionerId);
+            const modalElement = document.getElementById('practitionerDetailsModal');
+            const modalTitle = document.getElementById('practitionerDetailsModalTitle');
+            const modalBody = document.getElementById('practitionerDetailsModalBody');
+
+            if (!practitionerCard || !modalElement || !modalTitle || !modalBody) {
+                console.error('Practitioner details are unavailable for:', practitionerId);
+                return;
+            }
+
+            const cleanProfileValue = value => {
+                const text = String(value || '').trim();
+                return text && !['null', 'undefined'].includes(text.toLowerCase()) ? text : '';
+            };
+            const getProfileValue = key => cleanProfileValue(practitionerCard.dataset[key]);
+            const name = getProfileValue('practitionerName') ||
+                practitionerCard.querySelector('.card-title')?.textContent.trim() ||
+                'Practitioner';
+            const imageUrl = getProfileValue('profileImageUrl') ||
+                practitionerCard.querySelector('.profile-picture')?.src ||
+                '';
+            modalTitle.textContent = `${name} - Practitioner Profile`;
+            modalBody.replaceChildren();
+
+            if (imageUrl) {
+                const image = document.createElement('img');
+                image.src = imageUrl;
+                image.alt = `${name} profile picture`;
+                image.className = 'img-fluid rounded shadow-sm mb-3';
+                image.style.width = '140px';
+                image.style.height = '140px';
+                image.style.objectFit = 'cover';
+                modalBody.appendChild(image);
+            }
+
+            const getListedField = labels => {
+                const paragraph = Array.from(practitionerCard.querySelectorAll('p')).find(item =>
+                    labels.some(label => item.textContent.trim().toLowerCase().startsWith(`${label.toLowerCase()}:`))
+                );
+                const value = paragraph
+                    ? paragraph.textContent.trim().replace(/^[^:]+:\s*/, '')
+                    : '';
+                return cleanProfileValue(value);
+            };
+            const experience = getProfileValue('experienceYears') || getListedField(['Experience']);
+            const acceptsMedicalAid = practitionerCard.dataset.acceptsMedicalAid
+                ? practitionerCard.dataset.acceptsMedicalAid === 'true'
+                : Boolean(practitionerCard.querySelector('.badge.bg-info'));
+            const details = [
+                ['Profession', getProfileValue('profession') || cleanProfileValue(practitionerCard.querySelector('h6')?.textContent)],
+                ['Specialty / Qualifications', getProfileValue('specialty') || getListedField(['Specialty', 'Qualifications'])],
+                ['Registration / License Number', getProfileValue('registrationNumber') || getListedField(['License Number', 'Registration Number'])],
+                ['Practice Number', getProfileValue('practiceNumber') || getListedField(['Practice Number'])],
+                ['Practice Name', getProfileValue('practiceName')],
+                ['Experience', experience ? (/year/i.test(experience) ? experience : `${experience} years`) : ''],
+                ['Service Description', getProfileValue('serviceDescription') || cleanProfileValue(practitionerCard.querySelector('.card-text')?.textContent)],
+                ['Consultation Fee', getProfileValue('consultationFee') || getListedField(['Consultation Fee'])],
+                ['Practice Locations', getProfileValue('servingLocations') || getListedField(['Practice Locations'])],
+                ['Practice Address', getProfileValue('practiceAddress')],
+                ['Availability', getProfileValue('availability') || getListedField(['Availability'])],
+                ['Accepts Medical Aid', acceptsMedicalAid ? 'Yes' : 'No']
+            ];
+            const detailList = document.createElement('dl');
+            detailList.className = 'row mb-0';
+
+            details.filter(([, value]) => value).forEach(([label, value]) => {
+                const term = document.createElement('dt');
+                term.className = 'col-sm-4';
+                term.textContent = label;
+                const description = document.createElement('dd');
+                description.className = 'col-sm-8';
+                description.textContent = value;
+                detailList.append(term, description);
+            });
+
+            modalBody.appendChild(detailList);
+            const detailsModal = bootstrap.Modal.getOrCreateInstance(modalElement);
+            const bookingModalElement = document.getElementById('appointmentModal');
+            const bookingModal = bootstrap.Modal.getInstance(bookingModalElement);
+
+            if (bookingModal && bookingModalElement.classList.contains('show')) {
+                modalElement.addEventListener('hidden.bs.modal', () => bookingModal.show(), { once: true });
+                bookingModalElement.addEventListener('hidden.bs.modal', () => detailsModal.show(), { once: true });
+                bookingModal.hide();
+            } else {
+                detailsModal.show();
             }
         }
         
@@ -2115,7 +2434,7 @@
                     feeInfoDiv.innerHTML = `
                         🏥 <strong>MEDICAL AID/INSURANCE BOOKING</strong><br>
                         <span class="badge bg-success mt-1">NO PAYMENT REQUIRED FROM PATIENT</span><br>
-                        <small class="text-muted">Practitioner pays R10 to accept • Medical aid billed separately</small>
+                        <small class="text-muted">Practitioner bills medical aid separately</small>
                     `;
                 } else {
                     feeInfoDiv.innerHTML = `
@@ -2299,11 +2618,13 @@
             try {
                 // Get AI-powered recommendations including practitioner matching
                 const aiRecommendations = await getAISchedulingRecommendations(patientName, reason, selectedDate);
+                let autoSelected = false;
                 
                 // Auto-select practitioner if none selected and AI found a match
                 if ((!practitionerSelect.value || practitionerSelect.value === '') && aiRecommendations.recommendedPractitioner) {
                     practitionerSelect.value = aiRecommendations.recommendedPractitioner.id;
-                    updatePractitionerInfo();
+                    updatePractitionerInfo(true);
+                    autoSelected = true;
                 }
                 
                 suggestionBox.innerHTML = `
@@ -2316,25 +2637,34 @@
                             <strong>👨‍⚕️ Recommended Practitioner:</strong><br>
                             ${aiRecommendations.recommendedPractitioner.name} - ${aiRecommendations.recommendedPractitioner.profession}<br>
                             <small>${aiRecommendations.recommendedPractitioner.reason}</small>
-                            ${(!practitionerSelect.value || practitionerSelect.value === '') ? '<br><small class="text-success">✅ Auto-selected for you</small>' : ''}
+                            ${autoSelected ? '<br><small class="text-success">✅ Auto-selected from the likely-local listings</small>' : ''}
                         </div>
+                    ` : ''}
+                    ${!aiRecommendations.recommendedPractitioner ? `
+                        <div class="alert alert-warning mb-2">${aiRecommendations.locationGuidance}</div>
                     ` : ''}
                     ${aiRecommendations.recommendations.map(rec => `
                         <div class="recommendation-item p-2 mb-2 border-start border-primary border-3">
                             <strong>${rec.title}:</strong> ${rec.description}
                         </div>
                     `).join('')}
-                    <small class="text-muted">✅ Recommendations powered by AI</small>
+                    <small class="text-muted">✅ AI advice; practitioner matching uses approximate listed localities, not verified travel times.</small>
                 `;
+                if (!aiRecommendations.recommendedPractitioner) {
+                    renderPractitionerChoiceList(suggestionBox, aiRecommendations.alternativePractitioners);
+                }
             } catch (error) {
                 console.error('AI recommendations error:', error);
                 // Fallback to basic recommendations with manual matching
                 const recommendations = generateBasicRecommendations(reason);
-                const matchedPractitioner = findMatchingPractitioner(reason);
+                const practitionerMatches = getLocationAwarePractitionerRecommendations(reason);
+                const matchedPractitioner = practitionerMatches.recommendedPractitioner;
+                let autoSelected = false;
                 
                 if (matchedPractitioner && (!practitionerSelect.value || practitionerSelect.value === '')) {
                     practitionerSelect.value = matchedPractitioner.id;
-                    updatePractitionerInfo();
+                    updatePractitionerInfo(true);
+                    autoSelected = true;
                 }
                 
                 suggestionBox.innerHTML = `
@@ -2344,22 +2674,28 @@
                             <strong>👨‍⚕️ Suggested Practitioner:</strong><br>
                             ${matchedPractitioner.name} - ${matchedPractitioner.profession}<br>
                             <small>${matchedPractitioner.reason}</small>
-                            <br><small class="text-success">✅ Auto-selected based on your symptoms</small>
+                            ${autoSelected ? '<br><small class="text-success">✅ Auto-selected from the likely-local listings</small>' : ''}
                         </div>
+                    ` : ''}
+                    ${!matchedPractitioner ? `
+                        <div class="alert alert-warning mb-2">${practitionerMatches.locationGuidance}</div>
                     ` : ''}
                     ${recommendations.map(rec => `
                         <div class="recommendation-item p-2 mb-2 border-start border-primary border-3">
                             <strong>${rec.title}:</strong> ${rec.description}
                         </div>
                     `).join('')}
-                    <small class="text-muted">⚠️ AI unavailable, showing basic recommendations</small>
+                    <small class="text-muted">⚠️ AI unavailable. Location matching is approximate and does not verify travel times.</small>
                 `;
+                if (!matchedPractitioner) {
+                    renderPractitionerChoiceList(suggestionBox, practitionerMatches.alternativePractitioners);
+                }
             }
         }
         
         async function getAISchedulingRecommendations(patientName, reason, selectedDate) {
-            // First, find matching practitioner based on symptoms
-            const matchedPractitioner = findMatchingPractitioner(reason);
+            const practitionerMatches = getLocationAwarePractitionerRecommendations(reason);
+            const matchedPractitioner = practitionerMatches.recommendedPractitioner;
             
             const prompt = `You are a medical appointment scheduling assistant. Provide scheduling recommendations for the following appointment request:
 
@@ -2398,7 +2734,9 @@ Keep your response concise (3-4 sentences) and actionable.`;
                 return {
                     analysis: aiResponse,
                     recommendations: recommendations,
-                    recommendedPractitioner: matchedPractitioner
+                    recommendedPractitioner: matchedPractitioner,
+                    alternativePractitioners: practitionerMatches.alternativePractitioners,
+                    locationGuidance: practitionerMatches.locationGuidance
                 };
             } catch (error) {
                 console.error('Failed to get AI scheduling recommendations:', error);
@@ -2427,20 +2765,73 @@ Keep your response concise (3-4 sentences) and actionable.`;
             return recommendations;
         }
 
-        function findMatchingPractitioner(reason) {
+        function normalizeLocationText(value) {
+            return String(value || '')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, ' ')
+                .trim();
+        }
+
+        function locationContainsPlace(location, place) {
+            const normalizedLocation = normalizeLocationText(location);
+            const normalizedPlace = normalizeLocationText(place);
+            return normalizedPlace && (` ${normalizedLocation} `).includes(` ${normalizedPlace} `);
+        }
+
+        function getLocationAwarePractitionerRecommendations(reason) {
             const lowerReason = reason.toLowerCase();
             const dropdown = document.getElementById('selectedPractitioner');
-            
-            // Get all available practitioners
+            const patientAddress = getPatientBookingAddress();
+            const localities = [patientAddress.town, patientAddress.city].filter(Boolean);
+            const practitionerCards = Array.from(document.querySelectorAll('.practitioner-profile-card'));
             const practitioners = Array.from(dropdown.options)
                 .filter(option => option.value !== '')
-                .map(option => ({
-                    id: option.value,
-                    name: option.text.split(' - ')[0],
-                    profession: option.text.split(' - ')[1] || option.text
-                }));
-            
-            if (practitioners.length === 0) return null;
+                .map(option => {
+                    const card = practitionerCards.find(item =>
+                        item.getAttribute('data-practitioner-id') === option.value
+                    );
+                    const location = [
+                        card?.dataset.servingLocations,
+                        card?.dataset.practiceAddress
+                    ].filter(Boolean).join(', ');
+
+                    let locationTier = 3;
+                    if (localities.some(place => locationContainsPlace(location, place))) {
+                        locationTier = 0;
+                    } else if (patientAddress.province && locationContainsPlace(location, patientAddress.province)) {
+                        locationTier = 1;
+                    } else if (patientAddress.country && locationContainsPlace(location, patientAddress.country)) {
+                        locationTier = 2;
+                    }
+
+                    return {
+                        id: option.value,
+                        name: option.text.split(' - ')[0],
+                        profession: option.text.split(' - ')[1] || option.text,
+                        location,
+                        imageUrl: card?.dataset.profileImageUrl || card?.querySelector('.profile-picture')?.src || '',
+                        locationTier,
+                        specialtyScore: 0,
+                        reason: ''
+                    };
+                });
+
+            const locationDescriptions = {
+                0: 'Town/city match (likely local; travel time not verified)',
+                1: 'Same province (exact distance unknown)',
+                2: 'Same country (exact distance unknown)',
+                3: 'Location not listed or not matched'
+            };
+
+            if (practitioners.length === 0) {
+                return {
+                    recommendedPractitioner: null,
+                    alternativePractitioners: [],
+                    locationGuidance: 'No verified practitioner listings are currently available.'
+                };
+            }
             
             // Symptom-to-specialty mapping
             const specialtyMatches = {
@@ -2495,58 +2886,127 @@ Keep your response concise (3-4 sentences) and actionable.`;
                 'pain': ['general', 'family medicine']
             };
             
-            // Find matching keywords in reason
-            let bestMatch = null;
-            let bestMatchScore = 0;
-            let matchReason = '';
-            
+            // Score specialty fit first; locality decides whether an option may be auto-selected.
             for (const [symptom, specialties] of Object.entries(specialtyMatches)) {
                 if (lowerReason.includes(symptom)) {
-                    // Search practitioners for matching specialty
                     for (const practitioner of practitioners) {
                         const lowerProfession = practitioner.profession.toLowerCase();
                         
                         for (let i = 0; i < specialties.length; i++) {
                             const specialty = specialties[i].toLowerCase();
                             if (lowerProfession.includes(specialty)) {
-                                const score = specialties.length - i; // Higher score for better matches
-                                if (score > bestMatchScore) {
-                                    bestMatchScore = score;
-                                    bestMatch = practitioner;
-                                    matchReason = `Best match for ${symptom}-related symptoms`;
+                                const score = specialties.length - i;
+                                if (score > practitioner.specialtyScore) {
+                                    practitioner.specialtyScore = score;
+                                    practitioner.reason = `Best match for ${symptom}-related symptoms`;
                                 }
                             }
                         }
                     }
                 }
             }
-            
-            // If no specific match, return first general practitioner
-            if (!bestMatch) {
-                const generalPractitioner = practitioners.find(p => 
-                    p.profession.toLowerCase().includes('general') ||
-                    p.profession.toLowerCase().includes('family') ||
-                    p.profession.toLowerCase().includes('physician')
-                );
-                
-                if (generalPractitioner) {
-                    return {
-                        ...generalPractitioner,
-                        reason: 'General consultation recommended for initial evaluation'
-                    };
-                }
-                
-                // Last resort: return first available practitioner
-                return practitioners[0] ? {
-                    ...practitioners[0],
-                    reason: 'Available practitioner for consultation'
-                } : null;
+
+            const hasSpecialtyMatch = practitioners.some(practitioner => practitioner.specialtyScore > 0);
+            if (!hasSpecialtyMatch) {
+                practitioners.forEach(practitioner => {
+                    const profession = practitioner.profession.toLowerCase();
+                    if (profession.includes('general') || profession.includes('family') || profession.includes('physician')) {
+                        practitioner.specialtyScore = 1;
+                        practitioner.reason = 'General consultation recommended for initial evaluation';
+                    }
+                });
             }
-            
+
+            const compareCandidates = (first, second) =>
+                first.locationTier - second.locationTier || second.specialtyScore - first.specialtyScore;
+            const locallySuitable = practitioners
+                .filter(practitioner => practitioner.locationTier === 0 && practitioner.specialtyScore > 0)
+                .sort((first, second) => second.specialtyScore - first.specialtyScore);
+            const recommendedPractitioner = locallySuitable[0] ? {
+                ...locallySuitable[0],
+                reason: `${locallySuitable[0].reason}. ${locationDescriptions[0]}.`
+            } : null;
+
+            let locationGuidance;
+            if (!localities.length) {
+                locationGuidance = 'Enter your town or city for locality-aware recommendations. Until then, choose manually from the listings below.';
+            } else if (!recommendedPractitioner) {
+                locationGuidance = 'No medically suitable practitioner could be identified in your town/city. The closest listings below are ranked by matching town/city, province, and country text. This is only an approximation, not a verified 30-minute travel time; please choose a practitioner.';
+            }
+
+            const alternativePractitioners = practitioners
+                .sort(compareCandidates)
+                .map(practitioner => ({
+                    ...practitioner,
+                    locationDescription: locationDescriptions[practitioner.locationTier],
+                    reason: practitioner.reason || 'Specialty fit was not identified; review the listing before choosing.'
+                }));
+
             return {
-                ...bestMatch,
-                reason: matchReason
+                recommendedPractitioner,
+                alternativePractitioners: recommendedPractitioner ? [] : alternativePractitioners,
+                locationGuidance: locationGuidance || ''
             };
+        }
+
+        function renderPractitionerChoiceList(container, practitioners) {
+            if (!practitioners.length) return;
+
+            const list = document.createElement('div');
+            list.className = 'mt-2';
+            const heading = document.createElement('strong');
+            heading.textContent = 'Available practitioner listings (closest locality matches first):';
+            list.appendChild(heading);
+
+            practitioners.forEach(practitioner => {
+                const item = document.createElement('div');
+                item.className = 'border rounded p-2 mt-2';
+
+                const details = document.createElement('div');
+                details.className = 'd-flex align-items-center';
+                if (practitioner.imageUrl) {
+                    const image = document.createElement('img');
+                    image.src = practitioner.imageUrl;
+                    image.alt = `${practitioner.name} profile picture`;
+                    image.className = 'rounded-circle me-2';
+                    image.width = 48;
+                    image.height = 48;
+                    image.style.objectFit = 'cover';
+                    details.appendChild(image);
+                }
+
+                const profileLink = document.createElement('button');
+                profileLink.type = 'button';
+                profileLink.className = 'btn btn-link p-0 text-start fw-semibold';
+                profileLink.textContent = `${practitioner.name} - ${practitioner.profession}`;
+                profileLink.addEventListener('click', () => showPractitionerDetails(practitioner.id));
+                const location = document.createElement('div');
+                location.className = 'small text-muted';
+                location.textContent = practitioner.locationDescription;
+                const reason = document.createElement('div');
+                reason.className = 'small';
+                reason.textContent = practitioner.reason;
+                const profileDetails = document.createElement('div');
+                profileDetails.append(profileLink, location, reason);
+                details.appendChild(profileDetails);
+
+                const chooseButton = document.createElement('button');
+                chooseButton.type = 'button';
+                chooseButton.className = 'btn btn-sm btn-outline-primary mt-2';
+                chooseButton.textContent = 'Choose this practitioner';
+                chooseButton.addEventListener('click', () => {
+                    const dropdown = document.getElementById('selectedPractitioner');
+                    dropdown.value = practitioner.id;
+                    updatePractitionerInfo(true);
+                    chooseButton.textContent = 'Selected';
+                    chooseButton.disabled = true;
+                });
+
+                item.append(details, chooseButton);
+                list.appendChild(item);
+            });
+
+            container.appendChild(list);
         }
 
         async function confirmBooking() {
@@ -2560,9 +3020,18 @@ Keep your response concise (3-4 sentences) and actionable.`;
             const reason = document.getElementById('appointmentReason').value;
             const appointmentType = document.getElementById('appointmentType').value;
             const isMedicalAid = document.getElementById('isMedicalAid')?.checked || false;
+            const patientAddress = getPatientBookingAddress();
+            const patientContact = getPatientBookingContact();
             
             if (!patientName || !patientPhone || !practitioner || !date || !selectedTimeSlot) {
                 showValidationError('Please fill in all required fields and select a time slot.');
+                return;
+            }
+
+            const missingAddressField = PATIENT_ADDRESS_FIELDS.find(field => !patientAddress[field.key]);
+            if (missingAddressField) {
+                showValidationError(`Please enter your ${missingAddressField.label}.`);
+                document.getElementById(missingAddressField.id).focus();
                 return;
             }
             
@@ -2574,6 +3043,16 @@ Keep your response concise (3-4 sentences) and actionable.`;
             // Generate booking ID
             const bookingId = 'APT-' + Date.now().toString().slice(-6);
             const userId = currentUserId || await resolveUserId();
+
+            try {
+                clearTimeout(patientDetailsSaveTimer);
+                patientDetailsSaveTimer = null;
+                await queuePatientBookingDetailsSave();
+                setPatientBookingDetailsStatus('Contact details and location saved to your account for future bookings.', 'text-success');
+            } catch (error) {
+                console.error('Could not save patient booking details for future bookings:', error);
+                setPatientBookingDetailsStatus('Contact details and location could not be saved for future bookings, but you can continue this booking.', 'text-warning');
+            }
             
             // Get AI scheduling suggestion from the AI suggestions box if available
             const aiSuggestionsBox = document.getElementById('aiSchedulingSuggestions');
@@ -2597,7 +3076,7 @@ Keep your response concise (3-4 sentences) and actionable.`;
                 user_id: userId,
                 ai_scheduling_suggestion: hasAISuggestion ? aiSuggestionText : null,
                 is_medical_aid: isMedicalAid,
-                medical_aid_note: isMedicalAid ? 'R10 processing fee applies to practitioner' : null
+                medical_aid_note: isMedicalAid ? 'Practitioner bills medical aid separately' : null
             };
             
             try {
@@ -2720,7 +3199,7 @@ Keep your response concise (3-4 sentences) and actionable.`;
                 // ========================================
                 // TWO PAYMENT METHODS:
                 // A) Standard: Patient pays now (5%/95% split)
-                // B) Medical Aid: No patient payment, practitioner pays R10 to accept
+                // B) Medical Aid: No patient payment; practitioner bills medical aid separately
                 // ========================================
                 
                 if (appointmentData.is_medical_aid) {
@@ -2762,7 +3241,6 @@ Keep your response concise (3-4 sentences) and actionable.`;
                     // Save medical aid appointment WITHOUT payment
                     appointmentData.status = 'PENDING_PRACTITIONER_ACCEPTANCE';
                     appointmentData.payment_required = false;
-                    appointmentData.medical_aid_fee_required = true;
                     
                     const savedAppointment = await saveAppointmentWithPayment(appointmentData);
                     
@@ -4558,6 +5036,35 @@ Keep your response concise and professional. Focus on the medical assessment.`;
                                 <label class="form-label">Full Name:</label>
                                 <input type="text" id="patientName" class="form-control" placeholder="Enter your full name">
                             </div>
+                            <h6 class="mt-3">📍 Patient Location</h6>
+                            <div class="row g-2">
+                                <div class="col-12">
+                                    <label class="form-label" for="patientStreetAddress">Street number and street name <span class="text-danger">*</span></label>
+                                    <input type="text" id="patientStreetAddress" class="form-control" autocomplete="address-line1" required>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label" for="patientTown">Town <span class="text-danger">*</span></label>
+                                    <input type="text" id="patientTown" class="form-control" autocomplete="address-level3" required>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label" for="patientCity">City <span class="text-danger">*</span></label>
+                                    <input type="text" id="patientCity" class="form-control" autocomplete="address-level2" required>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label" for="patientProvince">Province <span class="text-danger">*</span></label>
+                                    <input type="text" id="patientProvince" class="form-control" autocomplete="address-level1" required>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label" for="patientCountry">Country <span class="text-danger">*</span></label>
+                                    <input type="text" id="patientCountry" class="form-control" autocomplete="country-name" required>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label" for="patientPostalCode">ZIP/postal code <span class="text-danger">*</span></label>
+                                    <input type="text" id="patientPostalCode" class="form-control" autocomplete="postal-code" required>
+                                </div>
+                            </div>
+                            <div class="form-text">When signed in, your contact details and location are saved as you enter them for future autofill.</div>
+                            <div id="patientAddressSaveStatus" class="small mt-2" role="status" aria-live="polite"></div>
                             <div class="row">
                                 <div class="col-md-6">
                                     <div class="mb-3">
@@ -4575,7 +5082,7 @@ Keep your response concise and professional. Focus on the medical assessment.`;
                             
                             <h6 class="mt-4">🏥 Appointment Details</h6>
                             <div class="mb-3">
-                                <label class="form-label">Select Practitioner:</label>
+                                <label class="form-label">Select Practitioner (leave blank for AI recommendation):</label>
                                 <select id="selectedPractitioner" class="form-control" onchange="updatePractitionerInfo()">
                                     <option value="">Choose a medical practitioner...</option>
                                 </select>
@@ -4591,7 +5098,6 @@ Keep your response concise and professional. Focus on the medical assessment.`;
                                     <option value="followup">Follow-up Visit</option>
                                     <option value="emergency">Urgent Care</option>
                                     <option value="specialist">Specialist Consultation</option>
-                                    <option value="telemedicine">Telemedicine/Video Call</option>
                                 </select>
                             </div>
                             
@@ -4610,11 +5116,7 @@ Keep your response concise and professional. Focus on the medical assessment.`;
                                             </label>
                                         </div>
                                         <small class="text-muted d-block mt-2">
-                                            ℹ️ <strong>Different payment method:</strong><br>
-                                            • <strong>You</strong> (patient) do NOT pay anything now<br>
-                                            • <strong>Practitioner</strong> pays R10 to accept booking<br>
-                                            • Medical aid/insurance is billed separately<br>
-                                            • No upfront payment required from you
+                                            ℹ️ Medical aid/insurance is billed separately
                                         </small>
                                     </div>
                                 </div>
@@ -4624,6 +5126,9 @@ Keep your response concise and professional. Focus on the medical assessment.`;
                         <!-- Right Panel: AI Scheduling -->
                         <div class="col-md-6">
                             <h6>🤖 AI Smart Scheduling</h6>
+                            <button class="btn btn-outline-primary mb-3" onclick="getAIRecommendations()">
+                                🤖 Find AI Scheduling Recommendations
+                            </button>
                             <div id="aiSchedulingSuggestions" class="ai-suggestions-box p-3 mb-3">
                                 <em class="text-muted">Fill in patient information to get AI scheduling suggestions...</em>
                             </div>
@@ -4653,13 +5158,22 @@ Keep your response concise and professional. Focus on the medical assessment.`;
                                     💳 Secure payment via Paystack<br>
                                     ✅ 95% to practitioner, 5% platform fee
                                 </small>
-                                <button class="btn btn-outline-primary" onclick="getAIRecommendations()">
-                                    🤖 Get AI Scheduling Recommendations
-                                </button>
                             </div>
                         </div>
                     </div>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="practitionerDetailsModal" class="modal fade" tabindex="-1" aria-labelledby="practitionerDetailsModalTitle" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title" id="practitionerDetailsModalTitle">Practitioner Profile</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div id="practitionerDetailsModalBody" class="modal-body"></div>
             </div>
         </div>
     </div>
@@ -5220,7 +5734,7 @@ Keep your response concise and professional. Focus on the medical assessment.`;
                             <h6 class="card-title fw-bold mb-3"><i class="fas fa-info-circle me-2 text-primary"></i>How it works:</h6>
                             <ol class="mb-0 ps-3">
                                 <li class="mb-2">Your appointment will be sent to the practitioner</li>
-                                <li class="mb-2">Practitioner pays R10 fee to accept</li>
+                                <li class="mb-2">Practitioner reviews and accepts your appointment</li>
                                 <li class="mb-2">Practitioner bills your medical aid directly</li>
                                 <li>Your medical aid processes the claim</li>
                             </ol>
@@ -5412,7 +5926,6 @@ Keep your response concise and professional. Focus on the medical assessment.`;
                             <h6 class="card-title fw-bold mb-3"><i class="fas fa-forward me-2 text-primary"></i>What happens next:</h6>
                             <ol class="mb-0 ps-3">
                                 <li class="mb-2">Practitioner reviews your booking</li>
-                                <li class="mb-2">Practitioner pays R10 to accept</li>
                                 <li class="mb-2">Appointment confirmed</li>
                                 <li>Practitioner bills your medical aid</li>
                             </ol>

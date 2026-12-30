@@ -69,7 +69,7 @@ From consultation fee:
 3. Button changes to "Submit Booking (No Payment)"
 4. Patient pays: R0 (NOTHING!)
 5. Appointment created as "Pending Practitioner Acceptance"
-6. Practitioner pays R10 to accept
+6. Practitioner accepts the booking without an acceptance fee
 7. Appointment confirmed
 8. Practitioner bills medical aid separately
 ```
@@ -79,7 +79,7 @@ From consultation fee:
 PATIENT PAYS: R0 (Nothing!)
 
 Later, PRACTITIONER:
-  ├─ Pays R10 to accept booking
+  ├─ Accepts the booking without an acceptance fee
   ├─ Meets with patient
   └─ Bills medical aid for consultation
 ```
@@ -97,7 +97,7 @@ You do NOT need to pay now.
 
 How it works:
 1. Your appointment will be sent to the practitioner
-2. Practitioner pays R10 fee to accept
+2. Practitioner reviews and accepts the appointment
 3. Practitioner bills your medical aid directly
 4. Your medical aid processes the claim
 
@@ -113,7 +113,7 @@ Cancellation: Free anytime before practitioner accepts.
 |---------|---------------------|-------------------|
 | **Patient Pays** | R509 now | R0 (nothing) |
 | **Payment Method** | Paystack (card) | No payment |
-| **Practitioner Fee** | None | R10 to accept |
+| **Practitioner Acceptance Fee** | None | None |
 | **Fee Split** | 95%/5% applies | N/A (no patient payment) |
 | **Billing** | Done via platform | Practitioner bills medical aid |
 | **Confirmation** | Immediate (after payment) | After practitioner accepts |
@@ -151,10 +151,10 @@ Status: Pending Your Acceptance
 
 TO ACCEPT THIS BOOKING:
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Pay R10 acceptance fee
+Accept without an additional platform fee
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-[Pay R10 & Accept Booking] [Decline]
+[Accept Booking] [Decline]
 
 Note: After acceptance, you will bill the patient's 
 medical aid directly for consultation fees.
@@ -166,8 +166,7 @@ medical aid directly for consultation fees.
 
 ✅ **Standard Consultation**: Fully working  
 ✅ **Medical Aid Booking**: Patient-side complete  
-⏳ **Practitioner Acceptance**: Needs dashboard implementation  
-⏳ **R10 Fee Payment**: Needs Paystack integration  
+✅ **Practitioner Acceptance**: Dashboard supports acceptance without an extra fee  
 ⏳ **Medical Aid Billing**: External process (outside platform)  
 
 ---
